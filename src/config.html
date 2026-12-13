@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html>
+<head><title>Modern Search</title></head>
+<body>
+<div id="modernSearchPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-button,emby-checkbox">
+    <div data-role="content">
+        <div class="content-primary">
+            <h2>Modern Search</h2>
+            <p class="fieldDescription" id="msStatus" aria-live="polite">正在读取索引状态…</p>
+            <form id="msOptions">
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label><input is="emby-checkbox" type="checkbox" name="Enabled"><span>启用增强搜索</span></label>
+                    <div class="fieldDescription checkboxFieldDescription">在快速搜索和媒体库搜索中匹配标题和原名。关闭后使用 Jellyfin 内置搜索。</div>
+                </div>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label><input is="emby-checkbox" type="checkbox" name="EnablePinyin"><span>拼音和首字母</span></label>
+                    <div class="fieldDescription checkboxFieldDescription">输入连续两个或更多拼音首字母即可搜索。例如，输入 ll、dq 或 lldq 都能找到《流浪地球》，也支持全拼 liulangdiqiu 和混拼 流浪dq。</div>
+                </div>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label><input is="emby-checkbox" type="checkbox" name="EnableLooseMatching"><span>乱序关键词和非连续匹配</span></label>
+                    <div class="fieldDescription checkboxFieldDescription">支持“地球 流浪”和“进击巨人”等写法。</div>
+                </div>
+                <button is="emby-button" type="submit" class="raised button-submit block" disabled>保存</button>
+                <button is="emby-button" type="button" class="raised block" id="msRebuild">重建索引</button>
+                <div class="fieldDescription">新增、修改和删除会自动同步。重建期间仍可使用已有索引。</div>
+            </form>
+        </div>
+    </div>
+    <script>
+    (function () {
+        const page = document.getElementById('modernSearchPage');
+        const form = page.querySelector('form');
+        const save = form.querySelector('[type=submit]');
+        const status = page.querySelector('#msStatus');
+        const rebuild = page.querySelector('#msRebuild');
+        const id = '5a87a574-062b-4d64-8daf-acd4ee0b5e91';
+        let timer;
+        async function refresh() {
+            try {
+                const data = await ApiClient.getJSON(ApiClient.getUrl('ModernSearch/Status'));
+                const states = { Starting: '启动中', Building: '正在重建', Ready: '就绪', Updating: '同步中', Error: '同步失败，稍后自动重试' };
+                status.textContent = '索引' + states[data.State] + ' · ' + data.Count.toLocaleString() + ' 项'
+                    + (data.LastSync ? ' · 上次同步 ' + new Date(data.LastSync * 1000).toLocaleString() : '');
+                rebuild.disabled = data.State === 'Building';
+            } catch { status.textContent = '读取索引状态失败'; }
+        }
+        page.addEventListener('pageshow', async function () {
+            clearInterval(timer);
+            timer = setInterval(refresh, 5000);
+            refresh();
+            try {
+                const config = await ApiClient.getPluginConfiguration(id);
+                for (const input of form.querySelectorAll('input')) input.checked = config[input.name];
+                save.disabled = false;
+            } catch { status.textContent = '读取配置失败'; }
+        });
+        page.addEventListener('pagehide', () => clearInterval(timer));
+        form.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            save.disabled = true;
+            try {
+                const config = await ApiClient.getPluginConfiguration(id);
+                for (const input of form.querySelectorAll('input')) config[input.name] = input.checked;
+                const result = await ApiClient.updatePluginConfiguration(id, config);
+                Dashboard.processPluginConfigurationUpdateResult(result);
+            } catch { Dashboard.alert('保存失败'); }
+            finally { save.disabled = false; }
+        });
+        rebuild.addEventListener('click', async function () {
+            rebuild.disabled = true;
+            try {
+                await ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('ModernSearch/Rebuild') });
+                status.textContent = '重建任务已提交';
+            } catch { Dashboard.alert('启动重建失败'); rebuild.disabled = false; }
+        });
+    })();
+    </script>
+</div>
+</body>
+</html>
